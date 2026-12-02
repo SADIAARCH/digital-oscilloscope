@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DSO-2000 — Digital Storage Oscilloscope</title>
+  <meta name="description" content="Browser-based dual-channel Digital Storage Oscilloscope with function generator, FFT spectrum analyzer, X-Y Lissajous mode, measurement cursors, and CSV/PNG export." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Instrument Toolbar -->
+    <header class="topbar">
+      <div class="topbar-group">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">DSO-2000</span>
+        </div>
+
+        <div id="statusBadge" class="status-badge" title="Acquisition status">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="statusText">TRIG'D</span>
+        </div>
+
+        <select id="presetSelect" class="control-select" aria-label="Load signal preset">
+          <option value="dual_sine">Preset: Dual Sine (90°)</option>
+          <option value="lissajous">Preset: Lissajous 3:2</option>
+          <option value="am_radio">Preset: AM Modulation</option>
+          <option value="harmonic">Preset: Harmonic Sum (Math)</option>
+          <option value="digital">Preset: Clock &amp; PWM</option>
+          <option value="ecg">Preset: Heartbeat (ECG)</option>
+          <option value="noisy">Preset: Noisy Signal</option>
+          <option value="fft_demo">Preset: Square Harmonics (FFT)</option>
+        </select>
+
+        <div class="segmented" role="group" aria-label="Display mode">
+          <button data-view="yt" class="seg-btn" data-active="true">Y-T</button>
+          <button data-view="xy" class="seg-btn" data-active="false">X-Y</button>
+          <button data-view="fft" class="seg-btn" data-active="false">FFT</button>
+        </div>
+      </div>
+
+      <div class="topbar-group">
+        <button id="cursorBtn" class="btn" data-active="false" title="Cycle measurement cursors (C)">Cursors: Off</button>
+        <button id="audioBtn" class="btn" data-active="false" title="Monitor CH1 via Web Audio">Sound</button>
+        <button id="exportCsvBtn" class="btn" title="Download captured waveform as CSV">CSV</button>
+        <button id="exportPngBtn" class="btn" title="Save oscilloscope screen as PNG">PNG</button>
+        <button id="themeBtn" class="btn" title="Toggle Dark / Light theme (T)">Theme</button>
+        <span class="divider-v" aria-hidden="true"></span>
+        <button id="autoBtn" class="btn btn-accent" title="Auto-scale scope (A)">Auto</button>
+        <button id="singleBtn" class="btn" data-active="false" title="Arm single-shot capture (S)">Single</button>
+        <button id="runBtn" class="btn btn-primary" title="Run / Stop acquisition (Space)">Stop</button>
+      </div>
+    </header>
+
+    <!-- Main Workbench -->
+    <main class="workbench">
+      <!-- Left: Oscilloscope Display + Measurement Bar -->
+      <section class="display-column" aria-label="Oscilloscope display">
+        <div id="canvasWrap" class="screen-wrap">
+          <canvas id="scopeCanvas"></canvas>
+          <div id="toastMsg" class="toast hidden" role="status" aria-live="polite"></div>
+        </div>
+
+        <!-- Automated Measurements Strip -->
+        <div class="meas-bar">
+          <div class="meas-cards">
+            <div id="measCh1" class="meas-card">
+              <span class="ch-tag ch1-tag">CH1</span>
+              <div class="meas-values">
+                <span>Vpp <strong id="m1Vpp">4.00V</strong></span>
+                <span>Vrms <strong id="m1Vrms">1.41V</strong></span>
+                <span>Freq <strong id="m1Freq">1.00kHz</strong></span>
+                <span>Duty <strong id="m1Duty">50%</strong></span>
+              </div>
+            </div>
+
+            <div id="measCh2" class="meas-card">
+              <span class="ch-tag ch2-tag">CH2</span>
+              <div class="meas-values">
+                <span>Vpp <strong id="m2Vpp">3.00V</strong></span>
+                <span>Vrms <strong id="m2Vrms">1.06V</strong></span>
+                <span>Freq <strong id="m2Freq">1.00kHz</strong></span>
+                <span>Duty <strong id="m2Duty">50%</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="meas-meta">
+            <span id="mCursor" class="cursor-readout hidden"></span>
+            <span id="mScale" class="scale-readout">500µs/div · 204.8 kSa/s</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Tactile Control Panel -->
+      <aside class="control-panel" aria-label="Instrument controls">
+        <div class="tab-bar" role="tablist">
+          <button data-tab="ch1" class="tab-btn" role="tab" data-active="true">CH1</button>
+          <button data-tab="ch2" class="tab-btn" role="tab" data-active="false">CH2</button>
+          <button data-tab="trig" class="tab-btn" role="tab" data-active="false">TIME / TRIG</button>
+          <button data-tab="opt" class="tab-btn" role="tab" data-active="false">MATH / OPT</button>
+        </div>
+
+        <div class="panel-body">
+          <!-- CH1 & CH2 Editor -->
+          <div id="panelCh" class="panel-section">
+            <div class="row-between">
+              <label class="checkbox-label strong">
+                <input id="chEnabled" type="checkbox" checked />
+                <span id="chTitleLabel">Channel 1</span>
+              </label>
+
+              <div class="segmented compact">
+                <button data-coupling="DC" class="cpl-btn seg-btn" data-active="true">DC</button>
+                <button data-coupling="AC" class="cpl-btn seg-btn" data-active="false">AC</button>
+                <button data-coupling="GND" class="cpl-btn seg-btn" data-active="false">GND</button>
+              </div>
+            </div>
+
+            <div class="row-between">
+              <span class="field-label">Volts/div</span>
+              <div class="stepper">
+                <button id="vDivDown" class="step-btn" aria-label="Decrease volts per division">−</button>
+                <span id="vDivVal" class="step-val">1.0V/div</span>
+                <button id="vDivUp" class="step-btn" aria-label="Increase volts per division">+</button>
+              </div>
+            </div>
+
+            <div class="row-between">
+              <span class="field-label">Probe / Polarity</span>
+              <div class="inline-actions">
+                <div class="segmented compact">
+                  <button data-probe="1" class="probe-btn seg-btn" data-active="true">1×</button>
+                  <button data-probe="10" class="probe-btn seg-btn" data-active="false">10×</button>
+                </div>
+                <button id="chInvertBtn" class="btn compact" data-active="false" title="Invert channel polarity">INV</button>
+              </div>
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Vertical Position</span>
+                <span id="vPosVal" class="mono-val">+0.0 div</span>
+              </div>
+              <input id="vPosSlider" type="range" min="-3.5" max="3.5" step="0.1" value="0" />
+            </div>
+
+            <div class="section-divider">Function Generator</div>
+
+            <div class="row-between">
+              <span class="field-label">Waveform</span>
+              <select id="waveSelect" class="control-select compact">
+                <option value="sine">Sine</option>
+                <option value="square">Square</option>
+                <option value="triangle">Triangle</option>
+                <option value="sawtooth">Sawtooth</option>
+                <option value="pulse">Pulse (PWM)</option>
+                <option value="am">AM Carrier</option>
+                <option value="fm">FM Chirp</option>
+                <option value="ecg">ECG Pulse</option>
+                <option value="noise">White Noise</option>
+                <option value="mic">Live Microphone</option>
+              </select>
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Frequency</span>
+                <span id="freqVal" class="mono-val">1.00 kHz</span>
+              </div>
+              <input id="freqSlider" type="range" min="1" max="4" step="0.005" value="3" />
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Amplitude (Vp)</span>
+                <span id="ampVal" class="mono-val">2.0 V</span>
+              </div>
+              <input id="ampSlider" type="range" min="0.1" max="10" step="0.1" value="2" />
+            </div>
+
+            <div id="dutyGroup" class="slider-group hidden">
+              <div class="row-between">
+                <span class="field-label">Pulse Duty Cycle</span>
+                <span id="dutyVal" class="mono-val">25%</span>
+              </div>
+              <input id="dutySlider" type="range" min="5" max="95" step="1" value="25" />
+            </div>
+
+            <div class="two-col">
+              <div class="slider-group">
+                <div class="row-between">
+                  <span class="field-label">Phase</span>
+                  <span id="phaseVal" class="mono-val">0°</span>
+                </div>
+                <input id="phaseSlider" type="range" min="-180" max="180" step="5" value="0" />
+              </div>
+              <div class="slider-group">
+                <div class="row-between">
+                  <span class="field-label">DC Bias</span>
+                  <span id="dcVal" class="mono-val">+0.0V</span>
+                </div>
+                <input id="dcSlider" type="range" min="-4" max="4" step="0.1" value="0" />
+              </div>
+            </div>
+          </div>
+
+          <!-- TIME & TRIGGER Panel -->
+          <div id="panelTrig" class="panel-section hidden">
+            <div class="row-between">
+              <span class="field-label">Timebase</span>
+              <div class="stepper">
+                <button id="tDivDown" class="step-btn" aria-label="Faster timebase">−</button>
+                <span id="tDivVal" class="step-val">500µs</span>
+                <button id="tDivUp" class="step-btn" aria-label="Slower timebase">+</button>
+              </div>
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Horizontal Position</span>
+                <span id="hPosVal" class="mono-val">+0.0 div</span>
+              </div>
+              <input id="hPosSlider" type="range" min="-4" max="4" step="0.1" value="0" />
+            </div>
+
+            <div class="section-divider">Edge Trigger</div>
+
+            <div class="row-between">
+              <span class="field-label">Source</span>
+              <div class="segmented compact">
+                <button data-tsrc="0" class="tsrc-btn seg-btn" data-active="true">CH1</button>
+                <button data-tsrc="1" class="tsrc-btn seg-btn" data-active="false">CH2</button>
+              </div>
+            </div>
+
+            <div class="row-between">
+              <span class="field-label">Slope</span>
+              <div class="segmented compact">
+                <button data-tslope="rising" class="tslope-btn seg-btn" data-active="true">↑ Rise</button>
+                <button data-tslope="falling" class="tslope-btn seg-btn" data-active="false">↓ Fall</button>
+              </div>
+            </div>
+
+            <div class="row-between">
+              <span class="field-label">Mode</span>
+              <div class="segmented compact">
+                <button data-tmode="auto" class="tmode-btn seg-btn" data-active="true">Auto</button>
+                <button data-tmode="normal" class="tmode-btn seg-btn" data-active="false">Normal</button>
+              </div>
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Trigger Level</span>
+                <span id="tLvlVal" class="mono-val">+0.00 V</span>
+              </div>
+              <input id="tLvlSlider" type="range" min="-8" max="8" step="0.05" value="0" />
+            </div>
+
+            <button id="trig50Btn" class="btn full-width">Set Trigger to 50% Midpoint</button>
+
+            <p class="hint-text">
+              Drag <strong>T</strong>, <strong>1</strong>, or <strong>2</strong> tags along the display edges to adjust trigger or vertical offsets. Scroll over the screen to change timebase.
+            </p>
+          </div>
+
+          <!-- MATH & OPTIONS Panel -->
+          <div id="panelOpt" class="panel-section hidden">
+            <div class="row-between">
+              <span class="field-label">Math Trace</span>
+              <select id="mathSelect" class="control-select compact">
+                <option value="off">Off</option>
+                <option value="add">CH1 + CH2</option>
+                <option value="sub">CH1 − CH2</option>
+                <option value="mul">CH1 × CH2</option>
+              </select>
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Phosphor Persistence</span>
+                <span id="persVal" class="mono-val">25%</span>
+              </div>
+              <input id="persSlider" type="range" min="0" max="90" step="5" value="25" />
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Injected Signal Noise</span>
+                <span id="noiseVal" class="mono-val">0%</span>
+              </div>
+              <input id="noiseSlider" type="range" min="0" max="40" step="1" value="0" />
+            </div>
+
+            <div class="slider-group">
+              <div class="row-between">
+                <span class="field-label">Graticule Brightness</span>
+                <span id="gridVal" class="mono-val">55%</span>
+              </div>
+              <input id="gridSlider" type="range" min="15" max="100" step="5" value="55" />
+            </div>
+
+            <div class="section-divider">Display Options</div>
+
+            <label class="row-between checkbox-row">
+              <span class="field-label">Phosphor Glow</span>
+              <input id="glowToggle" type="checkbox" checked />
+            </label>
+
+            <label class="row-between checkbox-row">
+              <span class="field-label">Phase Drift (Lissajous)</span>
+              <input id="driftToggle" type="checkbox" />
+            </label>
+
+            <button id="resetPosBtn" class="btn full-width">Center All Offsets &amp; Trigger</button>
+
+            <div class="shortcuts-box">
+              <div class="shortcuts-title">Keyboard Shortcuts</div>
+              <div class="shortcut-row"><kbd>Space</kbd><span>Run / Stop</span></div>
+              <div class="shortcut-row"><kbd>A</kbd><span>Auto-Set</span></div>
+              <div class="shortcut-row"><kbd>S</kbd><span>Single-Shot</span></div>
+              <div class="shortcut-row"><kbd>C</kbd><span>Cycle Cursors</span></div>
+              <div class="shortcut-row"><kbd>1</kbd> / <kbd>2</kbd><span>Toggle CH1 / CH2</span></div>
+              <div class="shortcut-row"><kbd>T</kbd><span>Toggle Theme</span></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script defer src="js/dsp.js"></script>
+  <script defer src="js/audio.js"></script>
+  <script defer src="js/renderer.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
